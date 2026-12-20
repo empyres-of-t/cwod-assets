@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+<title>cWoD · Gestaltenkalibrierung</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1120px;padding:24px;color:#eae5da;background:#15191a;font:16px/1.45 system-ui}header{border-bottom:1px solid #536363;margin-bottom:20px}h1,h2{font:normal clamp(26px,4vw,36px) Georgia,serif;margin:8px 0}h2{font-size:23px}small,output{color:#f3c88a}p{margin:8px 0 16px;color:#c0ccca}main{display:grid;grid-template-columns:1fr 1fr;gap:22px}section{min-width:0}label{display:block;font-size:14px;color:#d9e7e4;margin:0 0 12px}input,select,button,textarea{width:100%;border:1px solid #607371;background:#222c2d;border-radius:5px;color:inherit;padding:9px;font:inherit;margin:4px 0 0}button{cursor:pointer;background:#efc489;color:#202526;font-weight:bold}button:disabled{opacity:.55;cursor:default}input[type=radio]{width:auto;accent-color:#e8bc78}.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}canvas{display:block;max-width:100%;margin:auto}#art{cursor:crosshair;max-height:62vh;background:repeating-conic-gradient(#dedcd5 0 25%,#f2eee7 0 50%) 0/24px 24px}#preview{width:100%;background:#dedcd5;border-radius:6px}fieldset{border:1px solid #47605f;border-radius:6px;margin:12px 0;padding:12px}legend{color:#f3c88a}textarea{font:13px monospace;resize:vertical}output{display:block;min-height:26px;margin:6px 0}#file{padding:10px}strong{color:#ffd799}@media(max-width:720px){body{padding:16px}main{grid-template-columns:1fr}}
+</style></head>
+<body><header><small>cWoD &nbsp; / &nbsp; WERKZEUGE &nbsp; / &nbsp; v1</small><h1>Gestaltenkalibrierung</h1><p>Das Bild bleibt auf deinem Gerät. Verwende eine transparente PNG-Datei und die HTTPS-Adresse genau derselben Grafik. Die Adresse wird erst im Charakterblatt geladen.</p></header>
+<main><section><h2>1 · Bild auswählen</h2>
+<label>PNG-Datei<input id="file" type="file" accept="image/png"></label>
+<label>Gestalt<select id="shape"><option>Homid</option><option>Glabro</option><option>Crinos</option><option>Hispo</option><option>Lupus</option><option>Zusatzgestalt</option></select></label>
+<label>Messpunkt<select id="kind"><option value="crown">Anatomische Kopfoberkante</option><option value="withers">Widerrist</option></select></label>
+<canvas id="art" width="460" height="270" aria-label="Messbild"></canvas><output id="size">Noch keine Datei gewählt.</output>
+<fieldset><legend>2 · Im Bild markieren</legend>
+<label><input name="line" type="radio" value="ground" checked> Boden unter Füßen oder Pfoten · blau</label>
+<label><input name="line" type="radio" value="top"> <span id="point">Kopfoberkante</span> · rot</label>
+<div class="fields"><label>Boden in px<input id="ground" type="number" min="1"></label><label>Messpunkt in px<input id="top" type="number" min="0"></label></div>
+<label id="pose" hidden>Haltungsausgleich in Originalpixeln<input id="drop" type="number" min="0" value="0"></label>
+<p id="info"></p></fieldset></section>
+<section><h2>3 · Größenvergleich</h2>
+<div class="fields"><label>Homid in cm<input type="number" min="1" value="180" id="base"></label><label>Größe oder Stockmaß in cm<input type="number" min="1" step=".01" id="cm" value="180"></label></div>
+<p>Die Vorschau verwendet die Garou-Faktoren. Abweichende Maße kannst du hier prüfen. Im Blatt gelten die dort hinterlegten Werte.</p>
+<canvas id="preview" width="600" height="446" aria-label="Vergleich mit Homid auf einer gemeinsamen Bodenlinie"></canvas>
+<h2>4 · Ins Blatt übertragen</h2>
+<label>Direkte Bildadresse<input type="url" id="url" placeholder="https://…" spellcheck="false"></label>
+<label>Kalibrierter Eintrag<textarea readonly rows="4" id="result"></textarea></label>
+<button id="copy" disabled>Eintrag kopieren</button><output aria-live="polite" id="status"></output>
+<p>Unter Gestalten im Bearbeitungsmodus in der letzten Zeile einfügen. Lösche den Eintrag, um die Standardgrafik wiederherzustellen. Bei neuem Bildzuschnitt bitte erneut messen.</p>
+</section></main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),art=el('art'),preview=el('preview'),file=el('file');
+let picture=null,left=0,right=0,revision=0;
+function defaults(){
+ const i=el('shape').selectedIndex;
+ el('cm').value=Math.round(+el('base').value*[1,1.12,1.55,.74,.45,1][i]*100)/100;
+ el('kind').disabled=i!==5;
+ if(i!==5)el('kind').value=i>2?'withers':'crown';
+ draw();
+}
+function draw(){
+ const animal=el('kind').value==='withers',kind=el('kind').value;
+ el('pose').hidden=!animal;el('point').textContent=animal?'Widerrist':'Kopfoberkante';
+ el('info').textContent=animal?'Markiere den Schulterpunkt. Bei gebeugten Beinen oder breitem Stand die geschätzte Absenkung addieren. Eine höhere Referenz verkleinert die Darstellung.':'Die Höhe reicht bis zur Schädeldecke. Ohren, Haaraufbau und angehobene Hände zählen nicht mit.';
+ el('copy').disabled=true;el('result').value='';const status=el('status');status.textContent='';
+ const ctx=preview.getContext('2d');ctx.clearRect(0,0,600,446);
+ if(!picture)return;
+ const w=picture.width,h=picture.height,g=+el('ground').value,y=+el('top').value,d=animal?+el('drop').value:0;
+ const a=art.getContext('2d');a.drawImage(picture,0,0,art.width,art.height);
+ for(const [k,v,color] of [['ground',g,'#0071b9'],['top',y,'#c42233']])if(el(k).value!==''){a.fillStyle=color;a.fillRect(0,Math.min(art.height-2,v*art.height/h),art.width,2)}
+ const span=g-y+d,cm=+el('cm').value,base=+el('base').value;
+ if(!el('ground').value||el('top').value===''||![g,y,d].every(Number.isInteger)||g>h||y<0||y>=g||d<0||d>h||!(base>0&&cm>0)){status.textContent='Boden und Messpunkt setzen und Maße prüfen.';return}
+ const scale=Math.min(360/Math.max(base,g*cm/span),365*span/(w*cm),36*span/Math.max(1,(h-g)*cm)),ratio=scale*cm/span;
+ ctx.fillStyle='#243332';ctx.fillRect(16,392,568,2);ctx.fillRect(81,392-base*scale,3,base*scale);ctx.fillRect(52,392-base*scale,60,3);
+ ctx.drawImage(picture,365-w*ratio/2,392-g*ratio,w*ratio,h*ratio);
+ ctx.font='18px system-ui';ctx.textAlign='center';ctx.fillText('Homid · '+base+' cm',95,425);ctx.fillText(el('shape').value+' · '+cm+' cm',366,425);
+ const url=el('url').value.trim();
+ if(!/^https:\/\/[^\s/<>"']+\/[^\s<>"']+$/i.test(url)||!el('url').validity.valid){status.textContent='Eine direkte HTTPS-Bildadresse fehlt.';return}
+ el('result').value=JSON.stringify(['cwod-art-1',url,kind,w,h,left,right,g,y,d]);
+ el('copy').disabled=false;status.textContent='Referenzhöhe '+span+' px';
+}
+file.onchange=async()=>{
+ const token=++revision;picture?.close();picture=null;art.width=460;art.height=270;el('size').textContent='';el('url').value=el('top').value=el('ground').value='';el('drop').value=0;draw();
+ try{
+ const f=file.files[0];if(!f)return;
+ const hdr=new DataView(await f.slice(0,24).arrayBuffer());
+ if(hdr.getUint32(0)!==0x89504e47||hdr.getUint32(16)*hdr.getUint32(20)>40000000)throw Error('PNG mit maximal 40 Megapixeln wählen.');
+ const im=await createImageBitmap(f);if(token!==revision){im.close();return}
+ const w=im.width,h=im.height,tmp=document.createElement('canvas');tmp.width=w;tmp.height=128;
+ const c=tmp.getContext('2d',{willReadFrequently:true});let l=w,r=0,alpha=false;
+ for(let y=0;y<h;y+=128){
+ const lines=Math.min(128,h-y);c.clearRect(0,0,w,128);c.drawImage(im,0,y,w,lines,0,0,w,lines);const data=c.getImageData(0,0,w,lines).data;
+ for(let i=3;i<data.length;i+=4){if(data[i]<16){alpha=true;continue}const x=(i>>2)%w;l=Math.min(l,x);r=Math.max(r,x+1)}
+ }
+ if(!alpha||r<=l){im.close();throw Error('Bitte eine freigestellte PNG mit transparentem Hintergrund verwenden.')}
+ left=l;right=r;picture=im;const s=Math.min(1,1400/w,1800/h);art.width=Math.max(1,Math.round(w*s));art.height=Math.max(1,Math.round(h*s));
+ el('size').textContent=w+' × '+h+' px · Motivbreite '+(r-l)+' px';document.querySelector('[value=ground]').checked=true;draw();
+ }catch(e){if(token===revision)el('size').textContent=e.message}
+};
+art.onclick=event=>{if(!picture)return;const rect=art.getBoundingClientRect(),key=document.querySelector('[name=line]:checked').value;
+ el(key).value=Math.round((event.clientY-rect.top)*picture.height/rect.height);document.querySelector('[value=top]').checked=true;draw()};
+for(const id of ['kind','ground','top','drop','cm','url'])el(id).oninput=draw;
+el('shape').onchange=el('base').oninput=defaults;
+el('copy').onclick=async()=>{el('result').select();try{await navigator.clipboard.writeText(el('result').value);el('status').textContent='Eintrag kopiert.'}catch{el('status').textContent='Der Eintrag ist markiert. Mit Strg+C oder ⌘C kopieren.'}};
+defaults();
+</script></body></html>
